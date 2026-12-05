@@ -41,7 +41,7 @@ import { useNow } from '@/hooks/useNow';
 import { useAuth } from '@/providers/AuthProvider';
 import { useTaxpayer, usePersonByDni } from '@/hooks/useNubefact';
 import { formatDniDisplayName } from '@/services/identity.service';
-import { printTicketDirectly } from '@/lib/print-ticket';
+import { printPaymentReceipt } from '@/lib/print-ticket';
 import { nestedPanelStyle, colors } from '@/lib/theme';
 import { PAYMENT_METHOD_LABELS, RATE_TYPE_LABELS } from '@/lib/constants';
 import {
@@ -241,7 +241,11 @@ export function ChargeTicketModal({ ticket: ticketProp, open, onClose }: ChargeT
     const charged = await chargeTicket.mutateAsync({ id: ticket.id, data: buildPayload(data) });
     reset();
     onClose();
-    printTicketDirectly(charged);
+    try {
+      await printPaymentReceipt(charged);
+    } catch {
+      // Cobro ya confirmado; el error de impresora se muestra en print-ticket.
+    }
   });
 
   const handleCancel = async () => {

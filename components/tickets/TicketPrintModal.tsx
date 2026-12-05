@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { Button, Modal } from 'antd';
 import { PrinterOutlined, CloseOutlined } from '@ant-design/icons';
 import { Ticket } from '@/types/api';
@@ -14,12 +15,21 @@ interface TicketPrintModalProps {
   onClose: () => void;
 }
 
-/** Preview + print for POS-D TP 300 PRO (80 mm thermal via OS driver). */
+/** Preview + silent ESC/POS print to the thermal printer. */
 export function TicketPrintModal({ ticket, open, onClose }: TicketPrintModalProps) {
+  const [printing, setPrinting] = useState(false);
+
   if (!ticket) return null;
 
-  const handlePrint = () => {
-    printTicketDirectly(ticket);
+  const handlePrint = async () => {
+    setPrinting(true);
+    try {
+      await printTicketDirectly(ticket);
+    } catch {
+      // Error already shown via message in print-ticket
+    } finally {
+      setPrinting(false);
+    }
   };
 
   return (
@@ -33,7 +43,6 @@ export function TicketPrintModal({ ticket, open, onClose }: TicketPrintModalProp
       closeIcon={<CloseOutlined />}
       styles={{ body: { padding: 0 } }}
     >
-      {/* On-screen preview (same markup as the printer document) */}
       <div
         style={{
           fontFamily: "'Courier New', Courier, monospace",
@@ -61,6 +70,7 @@ export function TicketPrintModal({ ticket, open, onClose }: TicketPrintModalProp
         <Button
           type="primary"
           icon={<PrinterOutlined />}
+          loading={printing}
           onClick={handlePrint}
           style={{ background: '#2f6d73', borderColor: '#2f6d73' }}
         >

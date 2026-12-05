@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { Button } from 'antd';
-import { FileAddOutlined } from '@ant-design/icons';
+import { Button, message, Space } from 'antd';
+import { FileAddOutlined, PrinterOutlined } from '@ant-design/icons';
 import { Ticket } from '@/types/api';
 import { useTickets } from '@/hooks/useTickets';
 import { SistemaEntryPanel } from '@/components/sistema/SistemaEntryPanel';
@@ -20,6 +20,7 @@ import { ClientFormModal } from '@/components/clients/ClientFormModal';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { CashierWorkflowBanner } from '@/components/cashier/CashierWorkflowBanner';
 import { useCashierWorkflow } from '@/hooks/useCashierWorkflow';
+import { connectThermalPrinter } from '@/lib/thermal-printer';
 
 /**
  * Viewport minus AppHeader (56px) and the dashboard Content padding (2 × 24px).
@@ -52,19 +53,34 @@ export default function SistemaPage() {
     setClientDefaults(null);
   }, []);
 
+  const handleConnectPrinter = useCallback(async () => {
+    try {
+      await connectThermalPrinter();
+      message.success('Impresora térmica conectada');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo conectar la impresora';
+      message.error(msg);
+    }
+  }, []);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: PAGE_VIEWPORT_HEIGHT }}>
       <PageHeader
         title="Sistema"
         subtitle="Ingreso, control y cobro de vehículos"
         extra={
-          <Button
-            icon={<FileAddOutlined />}
-            onClick={() => setManualModalOpen(true)}
-            disabled={workflow.isCashier && !workflow.canWork}
-          >
-            Ticket manual
-          </Button>
+          <Space>
+            <Button icon={<PrinterOutlined />} onClick={handleConnectPrinter}>
+              Conectar impresora
+            </Button>
+            <Button
+              icon={<FileAddOutlined />}
+              onClick={() => setManualModalOpen(true)}
+              disabled={workflow.isCashier && !workflow.canWork}
+            >
+              Ticket manual
+            </Button>
+          </Space>
         }
       />
 
