@@ -296,8 +296,11 @@ export function SistemaEntryPanel({ onTicketCreated }: SistemaEntryPanelProps) {
     });
 
     message.success(`Ticket generado — ${created.plate} (${created.ticketCode})`);
-    // Imprime por el driver de Windows (ticketera USB).
-    printEntryTicket(created);
+    try {
+      await printEntryTicket(created);
+    } catch {
+      // Ticket ya creado; el error de impresora se muestra en print-ticket.
+    }
 
     // Reset panel
     setPlate('');

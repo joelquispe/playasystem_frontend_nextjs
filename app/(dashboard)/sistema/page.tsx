@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useState } from 'react';
-import { Button } from 'antd';
-import { FileAddOutlined } from '@ant-design/icons';
+import { useCallback, useEffect, useState } from 'react';
+import { Button, Space, Tag, Tooltip } from 'antd';
+import { FileAddOutlined, PrinterOutlined } from '@ant-design/icons';
 import { Ticket } from '@/types/api';
 import { useTickets } from '@/hooks/useTickets';
 import { SistemaEntryPanel } from '@/components/sistema/SistemaEntryPanel';
@@ -20,6 +20,7 @@ import { ClientFormModal } from '@/components/clients/ClientFormModal';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { CashierWorkflowBanner } from '@/components/cashier/CashierWorkflowBanner';
 import { useCashierWorkflow } from '@/hooks/useCashierWorkflow';
+import { isPrintAgentOnline } from '@/lib/print-agent';
 
 /**
  * Viewport minus AppHeader (56px) and the dashboard Content padding (2 × 24px).
@@ -41,6 +42,7 @@ export default function SistemaPage() {
   const [detailTicket, setDetailTicket] = useState<Ticket | null>(null);
   const [clientFormOpen, setClientFormOpen] = useState(false);
   const [clientDefaults, setClientDefaults] = useState<CreateClientFromTicketPayload | null>(null);
+  const [printerOnline, setPrinterOnline] = useState<boolean | null>(null);
 
   const handleCreateClient = useCallback((payload: CreateClientFromTicketPayload) => {
     setClientDefaults(payload);
@@ -52,19 +54,50 @@ export default function SistemaPage() {
     setClientDefaults(null);
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      const online = await isPrintAgentOnline();
+      if (!cancelled) setPrinterOnline(online);
+    };
+    check();
+    const id = window.setInterval(check, 8000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, []);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: PAGE_VIEWPORT_HEIGHT }}>
       <PageHeader
         title="Sistema"
         subtitle="Ingreso, control y cobro de vehículos"
         extra={
-          <Button
-            icon={<FileAddOutlined />}
-            onClick={() => setManualModalOpen(true)}
-            disabled={workflow.isCashier && !workflow.canWork}
-          >
-            Ticket manual
-          </Button>
+          <Space>
+            <Tooltip
+              title={
+                printerOnline
+                  ? 'Agente de impresión activo — los tickets salen sin diálogo'
+                  : 'En la PC de caja: abre playasystem_print_agent → start.bat y déjalo abierto'
+              }
+            >
+              <Tag
+                icon={<PrinterOutlined />}
+                color={printerOnline ? 'success' : 'warning'}
+                style={{ marginInlineEnd: 0, cursor: 'default' }}
+              >
+                {printerOnline ? 'Impresora lista' : 'Agente apagado'}
+              </Tag>
+            </Tooltip>
+            <Button
+              icon={<FileAddOutlined />}
+              onClick={() => setManualModalOpen(true)}
+              disabled={workflow.isCashier && !workflow.canWork}
+            >
+              Ticket manual
+            </Button>
+          </Space>
         }
       />
 
