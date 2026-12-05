@@ -241,11 +241,7 @@ export function ChargeTicketModal({ ticket: ticketProp, open, onClose }: ChargeT
     const charged = await chargeTicket.mutateAsync({ id: ticket.id, data: buildPayload(data) });
     reset();
     onClose();
-    try {
-      await printPaymentReceipt(charged);
-    } catch {
-      // Cobro ya confirmado; el error de impresora se muestra en print-ticket.
-    }
+    printPaymentReceipt(charged);
   });
 
   const handleCancel = async () => {

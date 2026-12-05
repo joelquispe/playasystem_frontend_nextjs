@@ -1,6 +1,5 @@
 'use client';
 
-import { useState } from 'react';
 import { Button, Modal } from 'antd';
 import { PrinterOutlined, CloseOutlined } from '@ant-design/icons';
 import { Ticket } from '@/types/api';
@@ -15,22 +14,9 @@ interface TicketPrintModalProps {
   onClose: () => void;
 }
 
-/** Preview + silent ESC/POS print to the thermal printer. */
+/** Preview + print via Windows printer driver (80 mm ticketera). */
 export function TicketPrintModal({ ticket, open, onClose }: TicketPrintModalProps) {
-  const [printing, setPrinting] = useState(false);
-
   if (!ticket) return null;
-
-  const handlePrint = async () => {
-    setPrinting(true);
-    try {
-      await printTicketDirectly(ticket);
-    } catch {
-      // Error already shown via message in print-ticket
-    } finally {
-      setPrinting(false);
-    }
-  };
 
   return (
     <Modal
@@ -70,8 +56,7 @@ export function TicketPrintModal({ ticket, open, onClose }: TicketPrintModalProp
         <Button
           type="primary"
           icon={<PrinterOutlined />}
-          loading={printing}
-          onClick={handlePrint}
+          onClick={() => printTicketDirectly(ticket)}
           style={{ background: '#2f6d73', borderColor: '#2f6d73' }}
         >
           Imprimir

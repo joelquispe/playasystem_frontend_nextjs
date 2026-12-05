@@ -296,12 +296,8 @@ export function SistemaEntryPanel({ onTicketCreated }: SistemaEntryPanelProps) {
     });
 
     message.success(`Ticket generado — ${created.plate} (${created.ticketCode})`);
-    // Impresión silenciosa ESC/POS a la térmica (sin diálogo de Windows).
-    try {
-      await printEntryTicket(created);
-    } catch {
-      // El ticket ya quedó creado; el error de impresora se muestra en print-ticket.
-    }
+    // Imprime por el driver de Windows (ticketera USB).
+    printEntryTicket(created);
 
     // Reset panel
     setPlate('');
