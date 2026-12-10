@@ -7,7 +7,8 @@ import { formatMinutesHHMM } from '@/lib/datetime';
 import { EscPosBuilder } from '@/lib/escpos';
 import {
   isPrintAgentOnline,
-  printPdfViaAgent,
+  isPrintAgentPdfReady,
+  printPdfBytesViaAgent,
   printViaAgent,
 } from '@/lib/print-agent';
 import { generateQrSvg } from '@/lib/qr';
@@ -407,47 +408,78 @@ async function printWithFallback(
   openPrintWindow(title, htmlBody);
 }
 
-/** Abre el PDF oficial de NubeFact y dispara el diálogo de Windows (80 mm). */
-function openNubefactPdfPrintWindow(blobUrl: string, title: string): void {
-  const win = window.open('', '_blank', 'width=420,height=720');
-  if (!win) {
-    message.error('Permite ventanas emergentes para imprimir el PDF de NubeFact');
-    window.open(blobUrl, '_blank', 'noopener,noreferrer');
-    return;
-  }
+/**
+ * Imprime un PDF en el diálogo de Windows sin popup:
+ * iframe oculto en la misma página (evita bloqueo tras await del cobro).
+ */
+function printPdfBlobViaIframe(blob: Blob): void {
+  const pdfBlob =
+    blob.type === 'application/pdf'
+      ? blob
+      : new Blob([blob], { type: 'application/pdf' });
+  const blobUrl = URL.createObjectURL(pdfBlob);
 
-  win.document.open();
-  win.document.write(`<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>${escapeHtml(title)}</title>
-  <style>
-    html, body { margin: 0; padding: 0; height: 100%; background: #fff; }
-    embed { display: block; width: 100%; height: 100%; border: 0; }
-    @page { size: 80mm auto; margin: 0; }
-  </style>
-</head>
-<body>
-  <embed src="${blobUrl}" type="application/pdf" />
-  <script>
-    setTimeout(function () {
-      window.focus();
-      window.print();
-    }, 800);
-    window.onafterprint = function () {
-      window.close();
-    };
-  <\/script>
-</body>
-</html>`);
-  win.document.close();
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('title', 'Impresión NubeFact');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  iframe.style.opacity = '0';
+  iframe.style.pointerEvents = 'none';
+  iframe.src = blobUrl;
+  document.body.appendChild(iframe);
+
+  const cleanup = () => {
+    try {
+      iframe.remove();
+    } catch {
+      /* ignore */
+    }
+    URL.revokeObjectURL(blobUrl);
+  };
+
+  iframe.onload = () => {
+    setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch {
+        message.error('No se pudo abrir el diálogo de impresión del PDF');
+      }
+      // Dejar tiempo al diálogo / spooler
+      setTimeout(cleanup, 60_000);
+    }, 700);
+  };
+}
+
+async function loadNubefactPdfBytes(ticketId: string): Promise<Uint8Array> {
+  const blob = await ticketsService.getNubefactPdfBlob(ticketId);
+  if (!blob || blob.size < 100) {
+    throw new Error('PDF vacío');
+  }
+  if (blob.type.includes('json')) {
+    const text = await blob.text();
+    throw new Error(text || 'Error al obtener PDF');
+  }
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length < 5) {
+    throw new Error('PDF inválido');
+  }
+  const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+  if (magic !== '%PDF') {
+    throw new Error('La API no devolvió un PDF de NubeFact');
+  }
+  return bytes;
 }
 
 /**
  * Boleta / factura = PDF oficial NubeFact (venta electrónica).
- * 1) Agente → imprime PDF en silencio
- * 2) Si no → descarga vía API y diálogo de Windows
+ * 1) Si el agente v2+ está activo → PDF silencioso (bytes vía API)
+ * 2) Si no → diálogo de Windows con iframe (sin popup)
  */
 async function printNubefactReceipt(
   ticket: Ticket,
@@ -461,15 +493,23 @@ async function printNubefactReceipt(
     throw new Error(`Sin PDF NubeFact para ${kind}`);
   }
 
-  const title =
-    kind === 'factura'
-      ? `Factura ${ticket.receiptNumber || ticket.nubefactId || ''}`.trim()
-      : `Boleta ${ticket.receiptNumber || ticket.nubefactId || ''}`.trim();
+  let pdfBytes: Uint8Array;
+  try {
+    pdfBytes = await loadNubefactPdfBytes(ticket.id);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Error desconocido';
+    message.warning({
+      content: `No se pudo cargar el PDF (${msg}). Se abre el enlace de NubeFact.`,
+      duration: 6,
+    });
+    window.open(pdfUrl, '_blank', 'noopener,noreferrer');
+    return;
+  }
 
-  const online = await isPrintAgentOnline();
-  if (online) {
+  const pdfReady = await isPrintAgentPdfReady();
+  if (pdfReady) {
     try {
-      await printPdfViaAgent(pdfUrl);
+      await printPdfBytesViaAgent(pdfBytes);
       return;
     } catch {
       message.warning(
@@ -478,32 +518,9 @@ async function printNubefactReceipt(
     }
   }
 
-  try {
-    const blob = await ticketsService.getNubefactPdfBlob(ticket.id);
-    if (!blob || blob.size < 100) {
-      throw new Error('PDF vacío');
-    }
-    // Algunos errores API vienen como JSON en un blob
-    if (blob.type.includes('json')) {
-      const text = await blob.text();
-      throw new Error(text || 'Error al obtener PDF');
-    }
-    const blobUrl = URL.createObjectURL(
-      blob.type === 'application/pdf'
-        ? blob
-        : new Blob([blob], { type: 'application/pdf' }),
-    );
-    openNubefactPdfPrintWindow(blobUrl, title);
-    // Liberar después de un rato (la ventana ya lo cargó)
-    setTimeout(() => URL.revokeObjectURL(blobUrl), 120_000);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Error desconocido';
-    message.warning({
-      content: `No se pudo cargar el PDF por API (${msg}). Se abre el enlace de NubeFact.`,
-      duration: 6,
-    });
-    window.open(pdfUrl, '_blank', 'noopener,noreferrer');
-  }
+  const copy = new Uint8Array(pdfBytes.byteLength);
+  copy.set(pdfBytes);
+  printPdfBlobViaIframe(new Blob([copy], { type: 'application/pdf' }));
 }
 
 /** Ticket de ingreso. */
