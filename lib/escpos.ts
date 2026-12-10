@@ -33,17 +33,23 @@ function cmd(...bytes: number[]): Uint8Array {
   return new Uint8Array(bytes);
 }
 
+/** Columnas Font A en 80 mm (~margen lateral pequeño en la ticketera). */
+const TICKET_COLS = 42;
+
 export class EscPosBuilder {
   private parts: Uint8Array[] = [];
+  private alignMode: 0 | 1 | 2 = 1;
 
   initialize(): this {
     this.parts.push(cmd(ESC, 0x40));
     this.parts.push(cmd(ESC, 0x74, 0x00));
+    this.alignMode = 1;
     return this;
   }
 
   align(mode: 'left' | 'center' | 'right'): this {
     const n = mode === 'center' ? 1 : mode === 'right' ? 2 : 0;
+    this.alignMode = n as 0 | 1 | 2;
     this.parts.push(cmd(ESC, 0x61, n));
     return this;
   }
@@ -66,8 +72,19 @@ export class EscPosBuilder {
     return this;
   }
 
+  /**
+   * Separador a ancho completo (Font A normal, alineado a la izquierda)
+   * para que todas las líneas midan igual, con el mismo margen.
+   */
   separator(char = '-'): this {
-    return this.line(char.repeat(32));
+    this.parts.push(cmd(GS, 0x21, 0x00)); // tamaño normal
+    this.parts.push(cmd(ESC, 0x45, 0x00)); // sin negrita
+    this.parts.push(cmd(ESC, 0x61, 0x00)); // izquierda → ancho uniforme
+    this.parts.push(text(char.repeat(TICKET_COLS)));
+    this.parts.push(cmd(LF));
+    // Restaurar alineación previa del ticket
+    this.parts.push(cmd(ESC, 0x61, this.alignMode));
+    return this;
   }
 
   feed(lines = 1): this {

@@ -5,7 +5,7 @@ import {
 } from '@/lib/constants';
 import { formatMinutesHHMM } from '@/lib/datetime';
 import { EscPosBuilder } from '@/lib/escpos';
-import { printPdfViaAgent, printViaAgent } from '@/lib/print-agent';
+import { printViaAgent } from '@/lib/print-agent';
 import { generateQrSvg } from '@/lib/qr';
 import dayjs from 'dayjs';
 import { message } from 'antd';
@@ -32,6 +32,7 @@ function buildEntryEscPos(ticket: Ticket): Uint8Array {
     .line('Jiron Apurimac 378, Cercado de Lima.')
     .line('Telf.: 994221608')
     .separator()
+    .align('center')
     .bold(true)
     .size(1)
     .line('TICKET DE INGRESO')
@@ -51,6 +52,7 @@ function buildEntryEscPos(ticket: Ticket): Uint8Array {
   }
 
   b.separator()
+    .align('center')
     .qr(ticket.ticketCode, 5)
     .feed(1)
     .bold(true)
@@ -62,6 +64,7 @@ function buildEntryEscPos(ticket: Ticket): Uint8Array {
     .line('Sab 08:30-10:00pm · Dom 09:00am-09:00pm.')
     .line('Tolerancia: 5 min. pasada la hora.')
     .separator()
+    .align('left')
     .bold(true)
     .line('Condiciones')
     .bold(false)
@@ -160,43 +163,113 @@ async function silentPrintRaw(bytes: Uint8Array, label: string): Promise<void> {
   }
 }
 
-function openPdfFallback(url: string): void {
-  window.open(url, '_blank', 'noopener,noreferrer');
+/**
+ * Boleta/factura electrónica para ticketera (ESC/POS).
+ * Usa serie-número, montos y QR SUNAT de NubeFact — mismo canal RAW
+ * que el vale (el PDF de NubeFact no sale bien en térmica vía Windows).
+ */
+function buildNubefactEscPos(
+  ticket: Ticket,
+  kind: 'boleta' | 'factura',
+): Uint8Array {
+  const title =
+    kind === 'factura' ? 'FACTURA ELECTRONICA' : 'BOLETA ELECTRONICA';
+  const docLabel = kind === 'factura' ? 'RUC' : 'DNI';
+  const docValue =
+    kind === 'factura'
+      ? ticket.customerRuc?.trim() || '-'
+      : ticket.customerDni?.trim() || 'VARIOS';
+  const customerName =
+    ticket.customerBusinessName?.trim() ||
+    (kind === 'boleta' && !ticket.customerDni ? 'CLIENTE VARIOS' : '-');
+  const receiptNo =
+    ticket.receiptNumber?.trim() ||
+    ticket.nubefactId?.trim() ||
+    '-';
+  const finalAmount = parseFloat(ticket.finalAmount || '0');
+  const gravada = finalAmount / 1.18;
+  const igv = finalAmount - gravada;
+  const exitTime = ticket.exitTime ? dayjs(ticket.exitTime) : dayjs();
+  const qrPayload =
+    ticket.nubefactQrCode?.trim() ||
+    ticket.nubefactEnlace?.trim() ||
+    ticket.ticketCode;
+  const hash = ticket.nubefactHash?.trim();
+
+  const b = new EscPosBuilder();
+  b.initialize()
+    .align('center')
+    .bold(true)
+    .size(2)
+    .line('Playa ROSE')
+    .size(0)
+    .bold(false)
+    .line('Jiron Apurimac 378, Cercado de Lima.')
+    .line('Telf.: 994221608')
+    .separator()
+    .bold(true)
+    .line(title)
+    .size(1)
+    .line(receiptNo)
+    .size(0)
+    .bold(false)
+    .separator()
+    .align('left')
+    .line(`Fecha   : ${exitTime.format('DD/MM/YYYY HH:mm:ss')}`)
+    .line(`${docLabel.padEnd(7)}: ${docValue}`)
+    .line(`Cliente : ${customerName}`);
+
+  if (ticket.customerAddress?.trim()) {
+    b.line(`Dir.    : ${ticket.customerAddress.trim()}`);
+  }
+
+  b.line(`Placa   : ${ticket.plate}`)
+    .line(`Ticket  : ${ticket.ticketCode}`)
+    .separator()
+    .line('SERVICIO DE ESTACIONAMIENTO')
+    .line(`Cant 1  — s/. ${finalAmount.toFixed(2)}`)
+    .separator()
+    .line(`Op. Gravada : s/. ${gravada.toFixed(2)}`)
+    .line(`IGV (18%)   : s/. ${igv.toFixed(2)}`)
+    .bold(true)
+    .line(`TOTAL       : s/. ${finalAmount.toFixed(2)}`)
+    .bold(false)
+    .separator()
+    .align('center')
+    .line('Representacion impresa de la')
+    .line(kind === 'factura' ? 'Factura Electronica' : 'Boleta Electronica')
+    .line('Consulte en SUNAT / NubeFact')
+    .feed(1)
+    .qr(qrPayload, 5)
+    .feed(1);
+
+  if (hash) {
+    b.line(`Hash: ${hash.slice(0, 28)}`);
+  }
+
+  b.feed(1).line('Gracias por su preferencia!').feed(2).cut();
+
+  return b.encode();
 }
 
-/**
- * Imprime boleta/factura oficial de NubeFact (PDF formato TICKET).
- * Si el agente falla, abre el PDF para que el cajero pueda imprimir.
- */
-async function printNubefactPdf(ticket: Ticket, kind: 'boleta' | 'factura'): Promise<void> {
-  const pdfUrl = ticket.nubefactPdfUrl?.trim();
-  const enlace = ticket.nubefactEnlace?.trim();
+async function printNubefactReceipt(
+  ticket: Ticket,
+  kind: 'boleta' | 'factura',
+): Promise<void> {
+  const hasNubefact =
+    !!ticket.nubefactQrCode?.trim() ||
+    !!ticket.receiptNumber?.trim() ||
+    !!ticket.nubefactId?.trim() ||
+    !!ticket.nubefactPdfUrl?.trim();
 
-  if (!pdfUrl && !enlace) {
+  if (!hasNubefact) {
     message.error(
-      `No hay PDF de ${kind} (NubeFact). El cobro sí se guardó; revisa la emisión SUNAT.`,
+      `No hay datos de ${kind} (NubeFact). El cobro sí se guardó; revisa la emisión SUNAT.`,
     );
-    throw new Error(`Sin PDF NubeFact para ${kind}`);
+    throw new Error(`Sin datos NubeFact para ${kind}`);
   }
 
-  if (pdfUrl) {
-    try {
-      await printPdfViaAgent(pdfUrl);
-      return;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Error de impresion';
-      message.warning({
-        content: `${kind}: no se pudo imprimir en silencio (${msg}). Se abre el PDF.`,
-        duration: 6,
-      });
-      openPdfFallback(pdfUrl);
-      return;
-    }
-  }
-
-  // Solo enlace web (visor NubeFact)
-  message.info(`Se abre el comprobante ${kind} de NubeFact`);
-  openPdfFallback(enlace!);
+  await silentPrintRaw(buildNubefactEscPos(ticket, kind), kind);
 }
 
 /** Ticket de ingreso — silencioso vía agente local. */
@@ -209,13 +282,13 @@ export const printEntryTicket = printTicketDirectly;
 /**
  * Tras cobrar + Imprimir:
  * - vale → ESC/POS con datos del ticket
- * - boleta / factura → PDF NubeFact (SUNAT)
+ * - boleta / factura → representación ESC/POS con QR SUNAT (NubeFact)
  */
 export async function printPaymentReceipt(ticket: Ticket): Promise<void> {
   const type = ticket.receiptType || 'vale';
 
   if (type === 'boleta' || type === 'factura') {
-    await printNubefactPdf(ticket, type);
+    await printNubefactReceipt(ticket, type);
     return;
   }
 
