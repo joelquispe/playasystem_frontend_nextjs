@@ -47,6 +47,18 @@ const PRINT_STYLES = `
     border-top: 1px dashed #000;
     margin: 6px 0;
     width: 100%;
+    display: block;
+  }
+  /* Misma idea que ESC/POS: línea de guiones centrada, margen igual a ambos lados */
+  .sep {
+    display: block;
+    text-align: center;
+    font-size: 11px;
+    letter-spacing: 0;
+    line-height: 1;
+    margin: 6px 0;
+    white-space: nowrap;
+    overflow: hidden;
   }
   .small { font-size: 10px; }
   .brand { font-size: 17px; font-weight: 900; letter-spacing: 1px; }
@@ -100,6 +112,11 @@ function brandHeaderHtml(): string {
   </div>`;
 }
 
+/** Separador HTML uniforme (mismo ancho / margen en ambos lados). */
+function sepHtml(): string {
+  return `<div class="sep">${'-'.repeat(44)}</div>`;
+}
+
 function openPrintWindow(title: string, bodyHtml: string): void {
   const html = `<!DOCTYPE html>
 <html>
@@ -139,7 +156,7 @@ export function buildTicketReceiptBody(ticket: Ticket): string {
 
   return `
   ${brandHeaderHtml()}
-  <hr class="divider" />
+  ${sepHtml()}
   <div class="center">
     <div class="title">TICKET DE INGRESO</div>
     <div class="plate">${escapeHtml(ticket.plate)}</div>
@@ -153,17 +170,17 @@ export function buildTicketReceiptBody(ticket: Ticket): string {
         : ''
     }
   </div>
-  <hr class="divider" />
+  ${sepHtml()}
   <div class="center qr" style="margin:4px 0">
     ${qrSvg}
     <div class="code">${escapeHtml(ticket.ticketCode)}</div>
   </div>
-  <hr class="divider" />
+  ${sepHtml()}
   <div class="left small">
     <strong>Horario:</strong> Lun-Vie 07:30am-10:00pm · Sáb 08:30-10:00pm · Dom 09:00am-09:00pm.<br/>
     Tolerancia: 5 min. pasada la hora.
   </div>
-  <hr class="divider" />
+  ${sepHtml()}
   <div class="left small">
     <strong>Condiciones</strong>
     <ul>
@@ -191,7 +208,7 @@ function buildValeHtmlBody(ticket: Ticket): string {
 
   return `
   ${brandHeaderHtml()}
-  <hr class="divider" />
+  ${sepHtml()}
   <div class="center">
     <div class="title">VALE</div>
     <div class="plate">${escapeHtml(ticket.plate)}</div>
@@ -201,7 +218,7 @@ function buildValeHtmlBody(ticket: Ticket): string {
         : ''
     }
   </div>
-  <hr class="divider" />
+  ${sepHtml()}
   <div class="row"><span class="label">Código</span><span class="value">${escapeHtml(ticket.ticketCode)}</span></div>
   <div class="row"><span class="label">Ingreso</span><span class="value">${entryTime.format('DD/MM/YYYY HH:mm:ss')}</span></div>
   <div class="row"><span class="label">Salida</span><span class="value">${exitTime ? exitTime.format('DD/MM/YYYY HH:mm:ss') : '—'}</span></div>
@@ -214,13 +231,13 @@ function buildValeHtmlBody(ticket: Ticket): string {
   }
   <div class="row"><span class="label">Pago</span><span class="value">${escapeHtml(paymentLabel)}</span></div>
   <div class="row"><span class="label">Cajero</span><span class="value">${escapeHtml(cashier)}</span></div>
-  <hr class="divider" />
+  ${sepHtml()}
   <div class="center">
     <div class="small">TOTAL</div>
     <div class="total">s/. ${finalAmount}</div>
     <div class="bold" style="margin-top:6px">*** PAGADO ***</div>
   </div>
-  <hr class="divider" />
+  ${sepHtml()}
   <div class="center qr">
     ${qrSvg}
     <div class="code">${escapeHtml(ticket.ticketCode)}</div>

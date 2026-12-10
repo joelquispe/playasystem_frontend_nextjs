@@ -33,8 +33,11 @@ function cmd(...bytes: number[]): Uint8Array {
   return new Uint8Array(bytes);
 }
 
-/** Columnas Font A en 80 mm (~margen lateral pequeño en la ticketera). */
-const TICKET_COLS = 42;
+/**
+ * Ancho útil Font A en 80 mm (~48 cols). Usamos 44 centrados para
+ * ocupar casi todo el ancho con el mismo margen a izquierda y derecha.
+ */
+const SEPARATOR_COLS = 44;
 
 export class EscPosBuilder {
   private parts: Uint8Array[] = [];
@@ -73,16 +76,16 @@ export class EscPosBuilder {
   }
 
   /**
-   * Separador a ancho completo (Font A normal, alineado a la izquierda)
-   * para que todas las líneas midan igual, con el mismo margen.
+   * Separador uniforme: siempre Font A normal + centrado.
+   * Todas las líneas miden igual y el margen queda igual a ambos lados.
    */
   separator(char = '-'): this {
-    this.parts.push(cmd(GS, 0x21, 0x00)); // tamaño normal
+    this.parts.push(cmd(GS, 0x21, 0x00)); // tamaño normal (ignora doble ancho previo)
     this.parts.push(cmd(ESC, 0x45, 0x00)); // sin negrita
-    this.parts.push(cmd(ESC, 0x61, 0x00)); // izquierda → ancho uniforme
-    this.parts.push(text(char.repeat(TICKET_COLS)));
+    this.parts.push(cmd(ESC, 0x61, 0x01)); // centrado → margen simétrico
+    this.parts.push(text(char.repeat(SEPARATOR_COLS)));
     this.parts.push(cmd(LF));
-    // Restaurar alineación previa del ticket
+    // Restaurar alineación del contenido del ticket
     this.parts.push(cmd(ESC, 0x61, this.alignMode));
     return this;
   }
