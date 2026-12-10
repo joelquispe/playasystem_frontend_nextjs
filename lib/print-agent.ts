@@ -1,7 +1,7 @@
 /**
  * Cliente del agente local de impresión silenciosa (Windows caja).
- * El agente escucha en 127.0.0.1:39128 y manda ESC/POS RAW a la
- * impresora predeterminada sin diálogo de Chrome/Windows.
+ * - /print      → ESC/POS RAW (vale / ticket ingreso)
+ * - /print-pdf  → PDF NubeFact boleta/factura (formato TICKET)
  */
 
 export const PRINT_AGENT_URL = 'http://127.0.0.1:39128';
@@ -29,7 +29,19 @@ export async function isPrintAgentOnline(): Promise<boolean> {
   }
 }
 
-/** Envía bytes ESC/POS al agente. Lanza si el agente no está o falla la impresión. */
+async function parseAgentResponse(res: Response): Promise<{
+  ok?: boolean;
+  message?: string;
+  printer?: string;
+}> {
+  try {
+    return (await res.json()) as { ok?: boolean; message?: string; printer?: string };
+  } catch {
+    return {};
+  }
+}
+
+/** Envía bytes ESC/POS al agente. */
 export async function printViaAgent(bytes: Uint8Array): Promise<string> {
   const res = await fetch(`${PRINT_AGENT_URL}/print`, {
     method: 'POST',
@@ -38,17 +50,33 @@ export async function printViaAgent(bytes: Uint8Array): Promise<string> {
     signal: AbortSignal.timeout(20000),
   });
 
-  let json: { ok?: boolean; message?: string; printer?: string } = {};
-  try {
-    json = (await res.json()) as typeof json;
-  } catch {
-    /* ignore */
-  }
+  const json = await parseAgentResponse(res);
 
   if (!res.ok || !json.ok) {
     throw new Error(
       json.message ||
         'No se pudo imprimir. ¿Está abierto el agente de impresión en la caja?',
+    );
+  }
+
+  return json.printer || 'predeterminada';
+}
+
+/** Imprime un PDF remoto (boleta/factura NubeFact) vía el agente. */
+export async function printPdfViaAgent(pdfUrl: string): Promise<string> {
+  const res = await fetch(`${PRINT_AGENT_URL}/print-pdf`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: pdfUrl }),
+    signal: AbortSignal.timeout(90000),
+  });
+
+  const json = await parseAgentResponse(res);
+
+  if (!res.ok || !json.ok) {
+    throw new Error(
+      json.message ||
+        'No se pudo imprimir el PDF. ¿Está abierto el agente de impresión?',
     );
   }
 

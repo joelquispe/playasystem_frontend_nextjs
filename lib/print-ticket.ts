@@ -2,21 +2,18 @@ import { Ticket } from '@/types/api';
 import {
   PAYMENT_METHOD_LABELS,
   RATE_TYPE_LABELS,
-  RECEIPT_TYPE_LABELS,
 } from '@/lib/constants';
 import { formatMinutesHHMM } from '@/lib/datetime';
 import { EscPosBuilder } from '@/lib/escpos';
-import { printViaAgent } from '@/lib/print-agent';
+import { printPdfViaAgent, printViaAgent } from '@/lib/print-agent';
 import { generateQrSvg } from '@/lib/qr';
 import dayjs from 'dayjs';
 import { message } from 'antd';
 
 /**
- * Impresión silenciosa de tickets 80 mm.
- *
- * Chrome NO puede saltarse el diálogo de Windows por seguridad.
- * Por eso se envía ESC/POS al agente local (playasystem_print_agent)
- * que imprime RAW a la impresora predeterminada sin modal.
+ * Impresión de tickets / comprobantes.
+ * - Ingreso / vale → ESC/POS vía agente (RAW)
+ * - Boleta / factura → PDF NubeFact (formato TICKET) vía agente
  */
 
 function buildEntryEscPos(ticket: Ticket): Uint8Array {
@@ -78,18 +75,15 @@ function buildEntryEscPos(ticket: Ticket): Uint8Array {
   return b.encode();
 }
 
-function buildPaymentEscPos(ticket: Ticket): Uint8Array {
+/** Vale: solo información del ticket cobrado (sin PDF SUNAT). */
+function buildValeEscPos(ticket: Ticket): Uint8Array {
   const rateLabel = RATE_TYPE_LABELS[ticket.rateType] ?? ticket.rateType;
   const paymentLabel = ticket.paymentMethod
     ? (PAYMENT_METHOD_LABELS[ticket.paymentMethod] ?? ticket.paymentMethod)
     : '-';
-  const receiptLabel = ticket.receiptType
-    ? (RECEIPT_TYPE_LABELS[ticket.receiptType] ?? ticket.receiptType)
-    : '-';
   const entryTime = dayjs(ticket.entryTime);
   const exitTime = ticket.exitTime ? dayjs(ticket.exitTime) : null;
   const discount = parseFloat(ticket.discount || '0');
-  const totalAmount = parseFloat(ticket.totalAmount || '0').toFixed(2);
   const finalAmount = parseFloat(ticket.finalAmount || '0').toFixed(2);
   const duration =
     ticket.totalMinutes != null ? formatMinutesHHMM(ticket.totalMinutes) : '-';
@@ -109,7 +103,7 @@ function buildPaymentEscPos(ticket: Ticket): Uint8Array {
     .separator()
     .bold(true)
     .size(1)
-    .line('COMPROBANTE DE COBRO')
+    .line('VALE')
     .size(3)
     .line(ticket.plate)
     .size(0)
@@ -120,74 +114,112 @@ function buildPaymentEscPos(ticket: Ticket): Uint8Array {
   }
 
   b.separator().align('left');
+  b.line(`Codigo  : ${ticket.ticketCode}`);
   b.line(`Ingreso : ${entryTime.format('DD/MM/YYYY HH:mm:ss')}`);
   b.line(
     `Salida  : ${exitTime ? exitTime.format('DD/MM/YYYY HH:mm:ss') : '-'}`,
   );
   b.line(`Tiempo  : ${duration}`);
   b.line(`Tarifa  : ${rateLabel}`);
-  b.line(`Monto   : s/. ${totalAmount}`);
   if (discount > 0) {
     b.line(`Dto.    : - s/. ${discount.toFixed(2)}`);
   }
   b.line(`Pago    : ${paymentLabel}`);
-  b.line(`Comp.   : ${receiptLabel}`);
-  if (ticket.receiptNumber) {
-    b.line(`Nro.    : ${ticket.receiptNumber}`);
-  }
   b.line(`Cajero  : ${cashier}`);
-
-  if (ticket.customerDni) b.line(`DNI     : ${ticket.customerDni}`);
-  if (ticket.customerRuc) b.line(`RUC     : ${ticket.customerRuc}`);
-  if (ticket.customerBusinessName) {
-    b.line(`Cliente : ${ticket.customerBusinessName}`);
-  }
 
   b.separator()
     .align('center')
-    .line('TOTAL PAGADO')
+    .line('TOTAL')
     .bold(true)
     .size(3)
     .line(`s/. ${finalAmount}`)
     .size(0)
     .bold(false)
     .separator()
-    .qr(ticket.ticketCode, 5)
+    .line('*** PAGADO ***')
     .feed(1)
-    .bold(true)
+    .qr(ticket.ticketCode, 4)
+    .feed(1)
     .line(ticket.ticketCode)
-    .bold(false)
-    .feed(1)
-    .line('Gracias por su preferencia!')
     .feed(2)
     .cut();
 
   return b.encode();
 }
 
-async function silentPrint(bytes: Uint8Array, label: string): Promise<void> {
+async function silentPrintRaw(bytes: Uint8Array, label: string): Promise<void> {
   try {
     await printViaAgent(bytes);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Error de impresion';
     message.error({
-      content: `${label}: inicia el agente (carpeta playasystem_print_agent → start.bat) y deja la ventana abierta. ${msg}`,
+      content: `${label}: inicia el agente (playasystem_print_agent → start.bat). ${msg}`,
       duration: 8,
     });
     throw err;
   }
 }
 
+function openPdfFallback(url: string): void {
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+/**
+ * Imprime boleta/factura oficial de NubeFact (PDF formato TICKET).
+ * Si el agente falla, abre el PDF para que el cajero pueda imprimir.
+ */
+async function printNubefactPdf(ticket: Ticket, kind: 'boleta' | 'factura'): Promise<void> {
+  const pdfUrl = ticket.nubefactPdfUrl?.trim();
+  const enlace = ticket.nubefactEnlace?.trim();
+
+  if (!pdfUrl && !enlace) {
+    message.error(
+      `No hay PDF de ${kind} (NubeFact). El cobro sí se guardó; revisa la emisión SUNAT.`,
+    );
+    throw new Error(`Sin PDF NubeFact para ${kind}`);
+  }
+
+  if (pdfUrl) {
+    try {
+      await printPdfViaAgent(pdfUrl);
+      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error de impresion';
+      message.warning({
+        content: `${kind}: no se pudo imprimir en silencio (${msg}). Se abre el PDF.`,
+        duration: 6,
+      });
+      openPdfFallback(pdfUrl);
+      return;
+    }
+  }
+
+  // Solo enlace web (visor NubeFact)
+  message.info(`Se abre el comprobante ${kind} de NubeFact`);
+  openPdfFallback(enlace!);
+}
+
 /** Ticket de ingreso — silencioso vía agente local. */
 export async function printTicketDirectly(ticket: Ticket): Promise<void> {
-  await silentPrint(buildEntryEscPos(ticket), 'Ticket de ingreso');
+  await silentPrintRaw(buildEntryEscPos(ticket), 'Ticket de ingreso');
 }
 
 export const printEntryTicket = printTicketDirectly;
 
-/** Comprobante de cobro — silencioso vía agente local. */
+/**
+ * Tras cobrar + Imprimir:
+ * - vale → ESC/POS con datos del ticket
+ * - boleta / factura → PDF NubeFact (SUNAT)
+ */
 export async function printPaymentReceipt(ticket: Ticket): Promise<void> {
-  await silentPrint(buildPaymentEscPos(ticket), 'Comprobante de cobro');
+  const type = ticket.receiptType || 'vale';
+
+  if (type === 'boleta' || type === 'factura') {
+    await printNubefactPdf(ticket, type);
+    return;
+  }
+
+  await silentPrintRaw(buildValeEscPos(ticket), 'Vale');
 }
 
 /* ── Preview HTML (solo modal en pantalla) ─────────────────────────────── */
