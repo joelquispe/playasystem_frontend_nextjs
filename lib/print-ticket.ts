@@ -5,15 +5,20 @@ import {
 } from '@/lib/constants';
 import { formatMinutesHHMM } from '@/lib/datetime';
 import { EscPosBuilder } from '@/lib/escpos';
-import { isPrintAgentOnline, printViaAgent } from '@/lib/print-agent';
+import {
+  isPrintAgentOnline,
+  printPdfViaAgent,
+  printViaAgent,
+} from '@/lib/print-agent';
 import { generateQrSvg } from '@/lib/qr';
+import { ticketsService } from '@/services/tickets.service';
 import dayjs from 'dayjs';
 import { message } from 'antd';
 
 /**
  * Impresión de tickets / comprobantes.
- * 1) Si el agente (start.bat) está activo → ESC/POS silencioso
- * 2) Si no → diálogo de Windows con HTML 80 mm
+ * - Ingreso / vale: ESC/POS (agente) o HTML 80 mm (Windows)
+ * - Boleta / factura: PDF oficial NubeFact (nunca el layout custom)
  */
 
 const PRINT_STYLES = `
@@ -222,70 +227,6 @@ function buildValeHtmlBody(ticket: Ticket): string {
   </div>`;
 }
 
-function buildNubefactHtmlBody(
-  ticket: Ticket,
-  kind: 'boleta' | 'factura',
-): string {
-  const title =
-    kind === 'factura' ? 'FACTURA ELECTRÓNICA' : 'BOLETA ELECTRÓNICA';
-  const docLabel = kind === 'factura' ? 'RUC' : 'DNI';
-  const docValue =
-    kind === 'factura'
-      ? ticket.customerRuc?.trim() || '—'
-      : ticket.customerDni?.trim() || 'VARIOS';
-  const customerName =
-    ticket.customerBusinessName?.trim() ||
-    (kind === 'boleta' && !ticket.customerDni ? 'CLIENTE VARIOS' : '—');
-  const receiptNo =
-    ticket.receiptNumber?.trim() || ticket.nubefactId?.trim() || '—';
-  const finalAmount = parseFloat(ticket.finalAmount || '0');
-  const gravada = finalAmount / 1.18;
-  const igv = finalAmount - gravada;
-  const exitTime = ticket.exitTime ? dayjs(ticket.exitTime) : dayjs();
-  const qrPayload =
-    ticket.nubefactQrCode?.trim() ||
-    ticket.nubefactEnlace?.trim() ||
-    ticket.ticketCode;
-  const qrSvg = generateQrSvg(qrPayload);
-  const hash = ticket.nubefactHash?.trim();
-
-  return `
-  ${brandHeaderHtml()}
-  <hr class="divider" />
-  <div class="center">
-    <div class="title">${title}</div>
-    <div class="amount">${escapeHtml(receiptNo)}</div>
-  </div>
-  <hr class="divider" />
-  <div class="row"><span class="label">Fecha</span><span class="value">${exitTime.format('DD/MM/YYYY HH:mm:ss')}</span></div>
-  <div class="row"><span class="label">${docLabel}</span><span class="value">${escapeHtml(docValue)}</span></div>
-  <div class="row"><span class="label">Cliente</span><span class="value">${escapeHtml(customerName)}</span></div>
-  ${
-    ticket.customerAddress?.trim()
-      ? `<div class="row"><span class="label">Dir.</span><span class="value">${escapeHtml(ticket.customerAddress.trim())}</span></div>`
-      : ''
-  }
-  <div class="row"><span class="label">Placa</span><span class="value">${escapeHtml(ticket.plate)}</span></div>
-  <div class="row"><span class="label">Ticket</span><span class="value">${escapeHtml(ticket.ticketCode)}</span></div>
-  <hr class="divider" />
-  <div class="left small">SERVICIO DE ESTACIONAMIENTO</div>
-  <div class="row"><span class="label">Cant. 1</span><span class="value">s/. ${finalAmount.toFixed(2)}</span></div>
-  <hr class="divider" />
-  <div class="row"><span class="label">Op. Gravada</span><span class="value">s/. ${gravada.toFixed(2)}</span></div>
-  <div class="row"><span class="label">IGV (18%)</span><span class="value">s/. ${igv.toFixed(2)}</span></div>
-  <div class="row"><span class="label bold">TOTAL</span><span class="value">s/. ${finalAmount.toFixed(2)}</span></div>
-  <hr class="divider" />
-  <div class="center small">
-    Representación impresa de la ${kind === 'factura' ? 'Factura' : 'Boleta'} Electrónica<br/>
-    Consulte en SUNAT / NubeFact
-  </div>
-  <div class="center qr" style="margin-top:6px">
-    ${qrSvg}
-  </div>
-  ${hash ? `<div class="center small">Hash: ${escapeHtml(hash.slice(0, 28))}</div>` : ''}
-  <div class="center small" style="margin-top:6px">¡Gracias por su preferencia!</div>`;
-}
-
 export function buildTicketPrintDocument(ticket: Ticket): string {
   return `<!DOCTYPE html><html><head><style>${PRINT_STYLES}</style></head><body>${buildTicketReceiptBody(ticket)}</body></html>`;
 }
@@ -425,88 +366,6 @@ function buildValeEscPos(ticket: Ticket): Uint8Array {
   return b.encode();
 }
 
-function buildNubefactEscPos(
-  ticket: Ticket,
-  kind: 'boleta' | 'factura',
-): Uint8Array {
-  const title =
-    kind === 'factura' ? 'FACTURA ELECTRONICA' : 'BOLETA ELECTRONICA';
-  const docLabel = kind === 'factura' ? 'RUC' : 'DNI';
-  const docValue =
-    kind === 'factura'
-      ? ticket.customerRuc?.trim() || '-'
-      : ticket.customerDni?.trim() || 'VARIOS';
-  const customerName =
-    ticket.customerBusinessName?.trim() ||
-    (kind === 'boleta' && !ticket.customerDni ? 'CLIENTE VARIOS' : '-');
-  const receiptNo =
-    ticket.receiptNumber?.trim() || ticket.nubefactId?.trim() || '-';
-  const finalAmount = parseFloat(ticket.finalAmount || '0');
-  const gravada = finalAmount / 1.18;
-  const igv = finalAmount - gravada;
-  const exitTime = ticket.exitTime ? dayjs(ticket.exitTime) : dayjs();
-  const qrPayload =
-    ticket.nubefactQrCode?.trim() ||
-    ticket.nubefactEnlace?.trim() ||
-    ticket.ticketCode;
-  const hash = ticket.nubefactHash?.trim();
-
-  const b = new EscPosBuilder();
-  b.initialize()
-    .align('center')
-    .bold(true)
-    .size(2)
-    .line('Playa ROSE')
-    .size(0)
-    .bold(false)
-    .line('Jiron Apurimac 378, Cercado de Lima.')
-    .line('Telf.: 994221608')
-    .separator()
-    .bold(true)
-    .line(title)
-    .size(1)
-    .line(receiptNo)
-    .size(0)
-    .bold(false)
-    .separator()
-    .align('left')
-    .line(`Fecha   : ${exitTime.format('DD/MM/YYYY HH:mm:ss')}`)
-    .line(`${docLabel.padEnd(7)}: ${docValue}`)
-    .line(`Cliente : ${customerName}`);
-
-  if (ticket.customerAddress?.trim()) {
-    b.line(`Dir.    : ${ticket.customerAddress.trim()}`);
-  }
-
-  b.line(`Placa   : ${ticket.plate}`)
-    .line(`Ticket  : ${ticket.ticketCode}`)
-    .separator()
-    .line('SERVICIO DE ESTACIONAMIENTO')
-    .line(`Cant 1  — s/. ${finalAmount.toFixed(2)}`)
-    .separator()
-    .line(`Op. Gravada : s/. ${gravada.toFixed(2)}`)
-    .line(`IGV (18%)   : s/. ${igv.toFixed(2)}`)
-    .bold(true)
-    .line(`TOTAL       : s/. ${finalAmount.toFixed(2)}`)
-    .bold(false)
-    .separator()
-    .align('center')
-    .line('Representacion impresa de la')
-    .line(kind === 'factura' ? 'Factura Electronica' : 'Boleta Electronica')
-    .line('Consulte en SUNAT / NubeFact')
-    .feed(1)
-    .qr(qrPayload, 5)
-    .feed(1);
-
-  if (hash) {
-    b.line(`Hash: ${hash.slice(0, 28)}`);
-  }
-
-  b.feed(1).line('Gracias por su preferencia!').feed(2).cut();
-
-  return b.encode();
-}
-
 /**
  * Intenta agente silencioso; si no está activo (o falla),
  * abre el diálogo de Windows con layout 80 mm.
@@ -531,28 +390,103 @@ async function printWithFallback(
   openPrintWindow(title, htmlBody);
 }
 
+/** Abre el PDF oficial de NubeFact y dispara el diálogo de Windows (80 mm). */
+function openNubefactPdfPrintWindow(blobUrl: string, title: string): void {
+  const win = window.open('', '_blank', 'width=420,height=720');
+  if (!win) {
+    message.error('Permite ventanas emergentes para imprimir el PDF de NubeFact');
+    window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    return;
+  }
+
+  win.document.open();
+  win.document.write(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(title)}</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #fff; }
+    embed { display: block; width: 100%; height: 100%; border: 0; }
+    @page { size: 80mm auto; margin: 0; }
+  </style>
+</head>
+<body>
+  <embed src="${blobUrl}" type="application/pdf" />
+  <script>
+    setTimeout(function () {
+      window.focus();
+      window.print();
+    }, 800);
+    window.onafterprint = function () {
+      window.close();
+    };
+  <\/script>
+</body>
+</html>`);
+  win.document.close();
+}
+
+/**
+ * Boleta / factura = PDF oficial NubeFact (venta electrónica).
+ * 1) Agente → imprime PDF en silencio
+ * 2) Si no → descarga vía API y diálogo de Windows
+ */
 async function printNubefactReceipt(
   ticket: Ticket,
   kind: 'boleta' | 'factura',
 ): Promise<void> {
-  const hasNubefact =
-    !!ticket.nubefactQrCode?.trim() ||
-    !!ticket.receiptNumber?.trim() ||
-    !!ticket.nubefactId?.trim() ||
-    !!ticket.nubefactPdfUrl?.trim();
-
-  if (!hasNubefact) {
+  const pdfUrl = ticket.nubefactPdfUrl?.trim();
+  if (!pdfUrl) {
     message.error(
-      `No hay datos de ${kind} (NubeFact). El cobro sí se guardó; revisa la emisión SUNAT.`,
+      `No hay PDF de ${kind} (NubeFact). El cobro sí se guardó; revisa la emisión SUNAT.`,
     );
-    throw new Error(`Sin datos NubeFact para ${kind}`);
+    throw new Error(`Sin PDF NubeFact para ${kind}`);
   }
 
-  await printWithFallback(
-    buildNubefactEscPos(ticket, kind),
-    buildNubefactHtmlBody(ticket, kind),
-    kind === 'factura' ? 'Factura electrónica' : 'Boleta electrónica',
-  );
+  const title =
+    kind === 'factura'
+      ? `Factura ${ticket.receiptNumber || ticket.nubefactId || ''}`.trim()
+      : `Boleta ${ticket.receiptNumber || ticket.nubefactId || ''}`.trim();
+
+  const online = await isPrintAgentOnline();
+  if (online) {
+    try {
+      await printPdfViaAgent(pdfUrl);
+      return;
+    } catch {
+      message.warning(
+        'El agente no pudo imprimir el PDF. Se abre el diálogo de Windows.',
+      );
+    }
+  }
+
+  try {
+    const blob = await ticketsService.getNubefactPdfBlob(ticket.id);
+    if (!blob || blob.size < 100) {
+      throw new Error('PDF vacío');
+    }
+    // Algunos errores API vienen como JSON en un blob
+    if (blob.type.includes('json')) {
+      const text = await blob.text();
+      throw new Error(text || 'Error al obtener PDF');
+    }
+    const blobUrl = URL.createObjectURL(
+      blob.type === 'application/pdf'
+        ? blob
+        : new Blob([blob], { type: 'application/pdf' }),
+    );
+    openNubefactPdfPrintWindow(blobUrl, title);
+    // Liberar después de un rato (la ventana ya lo cargó)
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 120_000);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Error desconocido';
+    message.warning({
+      content: `No se pudo cargar el PDF por API (${msg}). Se abre el enlace de NubeFact.`,
+      duration: 6,
+    });
+    window.open(pdfUrl, '_blank', 'noopener,noreferrer');
+  }
 }
 
 /** Ticket de ingreso. */

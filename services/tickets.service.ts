@@ -133,4 +133,12 @@ export const ticketsService = {
     const res = await apiClient.post<ApiResponse<Ticket>>(`/tickets/${id}/receipt`, data);
     return res.data.data;
   },
+
+  /** Official NubeFact boleta/factura PDF (binary). */
+  getNubefactPdfBlob: async (id: string): Promise<Blob> => {
+    const res = await apiClient.get<Blob>(`/tickets/${id}/nubefact-pdf`, {
+      responseType: 'blob',
+    });
+    return res.data;
+  },
 };
